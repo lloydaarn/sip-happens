@@ -10,6 +10,7 @@
     "dist/preload.cjs",
     "dist/index.html",
     "dist/ui.js",
+    "dist/ui.css",
     "dist/assets/**/*",
     "package.json"
   ],

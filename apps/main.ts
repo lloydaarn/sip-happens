@@ -86,7 +86,7 @@ async function start(role: Role){
  let main:BrowserWindow, socket:WebSocket|undefined,connected=false,occupied:number[]=[],detectError='',deferred=false,quitting=false,backoff=1000;
  let heartbeat:ReturnType<typeof watchHeartbeat>|undefined;
  const adminAvailable=()=>connected&&!!heartbeat?.isHealthy();
- let presentedOnline=false,presentedSnoozed=false;
+ let presentedOnline=false,presentedSnoozed=false,adminReminderActive=false;
  const readyOverlays=new Set<number>();
  const overlays=new Map<number,BrowserWindow>(),sessions=new Map<string,WebSocket>(),statuses=new Map<string,any>(),seen=new Set<string>(),commands=new Map<string,any>();
  let code='',codeUntil=0,pairAttempts=0,fingerprint='';
@@ -97,16 +97,114 @@ async function start(role: Role){
  if(app.isPackaged&&app.getLoginItemSettings().openAtLogin)app.setLoginItemSettings({...loginOptions,openAtLogin:true});
  const displayDetails=()=>screen.getAllDisplays().map((d,i)=>({id:d.id,label:d.label||'Display '+(i+1),width:d.bounds.width,height:d.bounds.height,primary:d.id===screen.getPrimaryDisplay().id}));
  const clientDetails=()=>({...reminderTiming(model,adminAvailable(),deferred,Date.now()),settings:model.settings,displays:displayDetails(),managementControls:true});
- const state=()=>({...clientDetails(),paired:!!db.pair,diagnostics:diagnostics.snapshot(),updates:updates.state,startup:app.getLoginItemSettings(loginOptions).openAtLogin,addresses:Object.values(networkInterfaces()).flat().filter(a=>a&&!a.internal&&a.family==='IPv4').map(a=>a!.address),remoteDemo:!!remoteDemo.session,demo:demo?{placement:remoteDemo.simulated?demo.placement:'automatic',offline:demo.offline,graceUntil:demo.graceUntil,lastEvent:demo.lastEvent}:null,role,configured:!!db.password,connected:adminAvailable(),device:db.id,suspended:!!model.state.reminder&&!adminAvailable(),reminder:model.state.reminder,due:model.state.due,settings:model.settings,deferred,detectError,displays:displayDetails(),fingerprint,code:Date.now()<codeUntil?code:'',port:db.port||9443,devices:Object.entries(db.devices).map(([id,v]:[string,any])=>({id,name:v.name,connected:sessions.has(id),...statuses.get(id)})),commands:[...commands.values()].slice(-30),events:db.events});
- const makeWindow=(overlay=false,bounds?:Electron.Rectangle)=>{const w=new BrowserWindow({width:960,height:800,...bounds,show:false,frame:!overlay,fullscreen:false,roundedCorners:!overlay,movable:!overlay,minimizable:!overlay,maximizable:!overlay,alwaysOnTop:overlay,skipTaskbar:overlay,resizable:true,webPreferences:{preload:join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});w.setMenu(null);if(overlay)w.setAlwaysOnTop(true,'screen-saver');w.webContents.setWindowOpenHandler(()=>({action:'deny'}));w.webContents.on('will-navigate',e=>e.preventDefault());w.loadFile(join(__dirname,'index.html'),{query:{overlay:String(overlay)}});w.once('ready-to-show',()=>{if(!overlay)return;if(!adminAvailable()||Date.now()<(model.state.snoozeUntil||0)){render();return;}readyOverlays.add(w.id);presentOverlay(w,screen.getDisplayMatching(bounds!).bounds,!model.settings.game||(remoteDemo.simulated&&demo?demo.occupied(screen.getAllDisplays().map(d=>d.id)):occupied).length===0);});w.on('closed',()=>readyOverlays.delete(w.id));w.on('close',e=>{if(!quitting){e.preventDefault();if(!overlay)w.hide();}});return w;};
+ const adminOverlayEnabled=()=>admin&&db.showClientReminders===true;
+ const mirroredReminders=()=>{
+  const reminders:{device:string;name:string;reminder:string}[]=[];
+  if(adminOverlayEnabled())for(const [device,ws] of sessions){
+   const status=statuses.get(device);
+   const client=db.devices[device];
+   if(ws.readyState===WebSocket.OPEN&&client&&status?.phase==='pending'&&status.reminder){
+    reminders.push({device,name:client.name,reminder:status.reminder});
+   }
+  }
+  return reminders;
+ };
+ const state=()=>({...clientDetails(),paired:!!db.pair,diagnostics:diagnostics.snapshot(),updates:updates.state,startup:app.getLoginItemSettings(loginOptions).openAtLogin,addresses:Object.values(networkInterfaces()).flat().filter(a=>a&&!a.internal&&a.family==='IPv4').map(a=>a!.address),remoteDemo:!!remoteDemo.session,demo:demo?{placement:remoteDemo.simulated?demo.placement:'automatic',offline:demo.offline,graceUntil:demo.graceUntil,lastEvent:demo.lastEvent}:null,role,showClientReminders:adminOverlayEnabled(),configured:!!db.password,connected:adminAvailable(),device:db.id,suspended:!!model.state.reminder&&!adminAvailable(),reminder:model.state.reminder,due:model.state.due,settings:model.settings,deferred,detectError,displays:displayDetails(),fingerprint,code:Date.now()<codeUntil?code:'',port:db.port||9443,devices:Object.entries(db.devices).map(([id,v]:[string,any])=>({id,name:v.name,connected:sessions.has(id),...statuses.get(id)})),commands:[...commands.values()].slice(-30),events:db.events});
+ const makeWindow=(overlay=false,bounds?:Electron.Rectangle)=>{const w=new BrowserWindow({width:960,height:800,...bounds,show:false,frame:!overlay,fullscreen:false,roundedCorners:!overlay,movable:!overlay,minimizable:!overlay,maximizable:!overlay,alwaysOnTop:overlay,skipTaskbar:overlay,resizable:true,webPreferences:{preload:join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});w.setMenu(null);if(overlay)w.setAlwaysOnTop(true,'screen-saver');w.webContents.setWindowOpenHandler(()=>({action:'deny'}));w.webContents.on('will-navigate',e=>e.preventDefault());w.loadFile(join(__dirname,'index.html'),{query:{overlay:String(overlay)}});w.on('close',e=>{if(!quitting){e.preventDefault();if(!overlay)w.hide();}});return w;};
  const report=()=>{if(socket?.readyState===WebSocket.OPEN&&connected)socket.send(JSON.stringify({type:'status',...clientDetails(),version:app.getVersion(),updateStatus:updates.state.status,demo:!!demo,demoControls:true,forceControls:true,forced:!!model.state.forced,demoExpires:remoteDemo.expires,demoEvent:demo?.lastEvent,reminder:model.state.reminder,deferred,game:model.settings.game,settings:model.settings}));};
- const render=()=>{const ds=screen.getAllDisplays();presentedOnline=adminAvailable();presentedSnoozed=!!model.state.reminder&&Date.now()<(model.state.snoozeUntil||0);const presentation=reminderPresentation(model.state.reminder,presentedOnline,ds.map(d=>d.id),remoteDemo.simulated&&demo?demo.occupied(ds.map(d=>d.id)):occupied,model.settings.game,model.settings.spare,model.state.snoozeUntil,Date.now());const ids=presentation.ids;deferred=presentation.deferred;for(const [id,w] of overlays)if(!ids.includes(id)){w.destroy();overlays.delete(id);}for(const id of ids){const bounds=ds.find(d=>d.id===id)!.bounds;if(!overlays.has(id))overlays.set(id,makeWindow(true,bounds));else{const w=overlays.get(id)!;if(readyOverlays.has(w.id))presentOverlay(w,bounds,!model.settings.game||(remoteDemo.simulated&&demo?demo.occupied(ds.map(d=>d.id)):occupied).length===0);}}persist();report();};
+ const refreshOverlays=()=>{
+  const displays=screen.getAllDisplays(),displayIds=displays.map(d=>d.id),now=Date.now();
+  const occupiedDisplays=remoteDemo.simulated&&demo?demo.occupied(displayIds):occupied;
+  presentedOnline=adminAvailable();
+  presentedSnoozed=!!model.state.reminder&&now<(model.state.snoozeUntil||0);
+  const reminder=admin?mirroredReminders()[0]?.reminder:model.state.reminder;
+  if(admin)adminReminderActive=!!reminder;
+  const presentation=reminderPresentation(reminder,admin||presentedOnline,displayIds,occupiedDisplays,model.settings.game,admin?undefined:model.settings.spare,admin?undefined:model.state.snoozeUntil,now);
+  deferred=presentation.deferred;
+  for(const [id,w] of overlays)if(!presentation.ids.includes(id)){overlays.delete(id);w.destroy();}
+  for(const {id,bounds} of displays){
+   if(!presentation.ids.includes(id))continue;
+   const existing=overlays.get(id);
+   if(existing){
+    if(readyOverlays.has(existing.id))presentOverlay(existing,bounds,!model.settings.game||!occupiedDisplays.length);
+    continue;
+   }
+   const w=makeWindow(true,bounds),windowId=w.id;
+   overlays.set(id,w);
+   w.once('closed',()=>readyOverlays.delete(windowId));
+   w.once('ready-to-show',()=>{readyOverlays.add(windowId);refreshOverlays();});
+  }
+ };
+ const render=()=>{refreshOverlays();persist();report();};
+ const syncAdminOverlay=()=>{if(adminReminderActive!==(mirroredReminders().length>0))refreshOverlays();};
+ const updatePresentation=()=>admin?refreshOverlays():render();
+ let detecting=false,candidate='',stable=0;
+ const resetDetection=()=>{occupied=screen.getAllDisplays().map(d=>d.id);candidate='';stable=Date.now();};
  const send=(ws:WebSocket,x:unknown)=>ws.send(JSON.stringify(x));
+ const unlockClient=(device:string,reminder:string|undefined)=>{
+  const ws=sessions.get(device);
+  if(!reminder||statuses.get(device)?.reminder!==reminder||!ws||ws.readyState!==WebSocket.OPEN)throw Error('No connected pending reminder');
+  const command={type:'unlock',id:randomUUID(),device,reminder,expires:Date.now()+15000,outcome:'pending'};
+  commands.set(command.id,command);
+  send(ws,command);
+  setTimeout(()=>{if(command.outcome==='pending')command.outcome='expired';},15000);
+ };
  if(admin){
   if(!db.tls){const cert=await selfsigned.generate([{name:'commonName',value:'Sip Happens'}],{days:3650,keySize:2048});db.tls=seal({key:cert.private,cert:cert.cert});save();}
   const tls=unseal(db.tls);fingerprint=new X509Certificate(tls.cert).fingerprint256;
   const server=createServer(tls);const wss=new WebSocketServer({server,maxPayload:16384});
-  wss.on('connection',ws=>{let identity='';const reject=(number:number)=>{diagnostics.set(closeIssues[number]||'PROTOCOL');ws.close(number);};const timeout=setTimeout(()=>reject(4005),10000);ws.on('message',buffer=>{try{const m=JSON.parse(buffer.toString());if(!identity){if(m.type==='pair'){if(++pairAttempts>10)return reject(4003);if(!codeUntil||Date.now()>codeUntil)return reject(4001);if(m.code!==code||typeof m.name!=='string')return reject(4002);identity=randomUUID();const token=randomBytes(32).toString('hex');db.devices[identity]={name:m.name.slice(0,100),secret:seal(token)};codeUntil=0;event('Device paired');send(ws,{type:'paired',device:identity,token});}else if(m.type==='auth'&&typeof m.device==='string'&&db.devices[m.device]&&m.token===unseal(db.devices[m.device].secret)){identity=m.device;send(ws,{type:'authenticated'});}else return reject(4004);clearTimeout(timeout);sessions.get(identity)?.close();sessions.set(identity,ws);watchHeartbeat(ws,()=>{});if(db.devices[identity].updateRequested)send(ws,{type:'update_now'});return;}if(m.type==='update_ack'){delete db.devices[identity].updateRequested;save();}if(m.type==='status'){const details=ClientDetails.safeParse(m);statuses.set(identity,{...(details.success?details.data:{}),receivedAt:Date.now(),version:typeof m.version==='string'?m.version.slice(0,40):'Unknown',updateStatus:typeof m.updateStatus==='string'?m.updateStatus.slice(0,80):'',forceControls:m.forceControls===true,forced:m.forced===true,demoControls:m.demoControls===true,demoExpires:typeof m.demoExpires==='number'?m.demoExpires:0,demoEvent:typeof m.demoEvent==='string'?m.demoEvent.slice(0,30):'',demo:m.demo===true,reminder:typeof m.reminder==='string'?m.reminder:undefined,deferred:m.deferred===true,game:m.game===true,lastSeen:new Date().toISOString()});}if(m.type==='ack'){const c=commands.get(m.id);if(c&&c.device===identity&&(c.type==='force_reminder'||c.type==='manage'||c.reminder===m.reminder)&&c.outcome==='pending'){c.outcome=m.outcome==='acknowledged'?'acknowledged':'rejected';if(c.type==='manage')c.reason=['Invalid command','Stale or unauthorized command','End the demo first','Snooze already used or reminder changed','Password operation could not be applied'].includes(m.reason)?m.reason:'';if(c.type==='force_reminder'&&typeof m.reminder==='string')c.reminder=m.reminder;event((c.type==='force_reminder'?'Force reminder ':'Command ')+c.outcome);}}}catch{reject(4006);}});ws.on('close',()=>{clearTimeout(timeout);if(sessions.get(identity)===ws){sessions.delete(identity);for(const c of commands.values())if(c.device===identity&&c.outcome==='pending')c.outcome='disconnected';}});ws.on('error',()=>{});});
+  wss.on('connection',ws=>{
+   let identity='';
+   const reject=(number:number)=>{diagnostics.set(closeIssues[number]||'PROTOCOL');ws.close(number);};
+   const timeout=setTimeout(()=>reject(4005),10000);
+   ws.on('message',buffer=>{try{
+    const m=JSON.parse(buffer.toString());
+    if(!identity){
+     if(m.type==='pair'){
+      if(++pairAttempts>10)return reject(4003);
+      if(!codeUntil||Date.now()>codeUntil)return reject(4001);
+      if(m.code!==code||typeof m.name!=='string')return reject(4002);
+      identity=randomUUID();const token=randomBytes(32).toString('hex');
+      db.devices[identity]={name:m.name.slice(0,100),secret:seal(token)};
+      codeUntil=0;event('Device paired');send(ws,{type:'paired',device:identity,token});
+     }else if(m.type==='auth'&&typeof m.device==='string'&&db.devices[m.device]&&m.token===unseal(db.devices[m.device].secret)){
+      identity=m.device;send(ws,{type:'authenticated'});
+     }else return reject(4004);
+     clearTimeout(timeout);
+     sessions.get(identity)?.close();
+     statuses.delete(identity);
+     sessions.set(identity,ws);
+     syncAdminOverlay();
+     watchHeartbeat(ws,()=>{});
+     if(db.devices[identity].updateRequested)send(ws,{type:'update_now'});
+     return;
+    }
+    if(sessions.get(identity)!==ws||!db.devices[identity])return;
+    if(m.type==='update_ack'){delete db.devices[identity].updateRequested;save();}
+    if(m.type==='status'){
+     const details=ClientDetails.safeParse(m);
+     statuses.set(identity,{...(details.success?details.data:{}),receivedAt:Date.now(),version:typeof m.version==='string'?m.version.slice(0,40):'Unknown',updateStatus:typeof m.updateStatus==='string'?m.updateStatus.slice(0,80):'',forceControls:m.forceControls===true,forced:m.forced===true,demoControls:m.demoControls===true,demoExpires:typeof m.demoExpires==='number'?m.demoExpires:0,demoEvent:typeof m.demoEvent==='string'?m.demoEvent.slice(0,30):'',demo:m.demo===true,reminder:typeof m.reminder==='string'?m.reminder:undefined,deferred:m.deferred===true,game:m.game===true,lastSeen:new Date().toISOString()});
+     syncAdminOverlay();
+    }
+    if(m.type==='ack'){
+     const c=commands.get(m.id);
+     if(c&&c.device===identity&&(c.type==='force_reminder'||c.type==='manage'||c.reminder===m.reminder)&&c.outcome==='pending'){
+      c.outcome=m.outcome==='acknowledged'?'acknowledged':'rejected';
+      if(c.type==='manage')c.reason=['Invalid command','Stale or unauthorized command','End the demo first','Snooze already used or reminder changed','Password operation could not be applied'].includes(m.reason)?m.reason:'';
+      if(c.type==='force_reminder'&&typeof m.reminder==='string')c.reminder=m.reminder;
+      event((c.type==='force_reminder'?'Force reminder ':'Command ')+c.outcome);
+     }
+    }
+   }catch{reject(4006);}});
+   ws.on('close',()=>{
+    clearTimeout(timeout);
+    if(sessions.get(identity)!==ws)return;
+    sessions.delete(identity);
+    for(const c of commands.values())if(c.device===identity&&c.outcome==='pending')c.outcome='disconnected';
+    syncAdminOverlay();
+   });
+   ws.on('error',()=>{});
+  });
   diagnostics.endpoint=`0.0.0.0:${db.port||9443}`;server.on('error',(e:NodeJS.ErrnoException)=>{diagnostics.set(e.code==='EADDRINUSE'?'PORT_IN_USE':'BIND_FAILED');});server.listen(db.port||9443,'0.0.0.0',()=>diagnostics.set('LISTENING'));
  }else{
   let retry:ReturnType<typeof setTimeout>|undefined;let cancelAttempt=()=>{};
@@ -121,8 +219,17 @@ async function start(role: Role){
  if(process.argv.includes('--finish-setup'))main.once('ready-to-show',showMain);
  app.on('before-quit',()=>{quitting=true;});
  const tray=new Tray(nativeImage.createFromPath(join(__dirname,'assets','tray.png')));tray.setToolTip('Sip Happens');tray.setContextMenu(Menu.buildFromTemplate([{label:'Open Sip Happens',click:showMain},{label:'Exit',click:()=>{if(admin||!model.state.reminder)app.quit();}}]));tray.on('click',showMain);tray.on('double-click',showMain);
- ipcMain.handle('sip',async(e,action,data)=>{if(!BrowserWindow.fromWebContents(e.sender)||e.senderFrame!==e.sender.mainFrame)throw Error('Unauthorized sender');const isOverlay=[...overlays.values()].some(w=>w.webContents===e.sender);if(isOverlay&&!['state','password','snooze',...(remoteDemo.session?['stopDemo']:[])].includes(action))throw Error('Not permitted');
-  if(action==='state')return state();
+ ipcMain.handle('sip',async(e,action,data)=>{if(!BrowserWindow.fromWebContents(e.sender)||e.senderFrame!==e.sender.mainFrame)throw Error('Unauthorized sender');const isOverlay=[...overlays.values()].some(w=>w.webContents===e.sender);if(isOverlay&&!(admin?['state','unlock']:['state','password','snooze',...(remoteDemo.session?['stopDemo']:[])]).includes(action))throw Error('Not permitted');
+  if(action==='state')return admin&&isOverlay?{role,updates:{version:app.getVersion()},mirroredReminders:mirroredReminders()}:state();
+  if(action==='showClientReminders'&&admin){
+   const enabled=z.boolean().parse(data);
+   if(enabled===adminOverlayEnabled())return;
+   db.showClientReminders=enabled;
+   save();
+   if(enabled)resetDetection();else detectError='';
+   refreshOverlays();
+   return;
+  }
   if(action==='stopDemo'&&!admin&&remoteDemo.session){remoteDemo.stop();demo=undefined;render();return;}
   if(action==='demoClient'&&admin){
    const input=z.object({device:z.string().uuid(),event:RemoteDemoCommand.shape.event}).parse(data);
@@ -138,8 +245,18 @@ async function start(role: Role){
   if(action==='pair'&&!admin){const p=z.object({host:z.string().trim().regex(/^[a-zA-Z0-9.-]+$/),port:z.coerce.number().int().min(1).max(65535),fingerprint:z.string().trim().regex(/^(?:[a-fA-F0-9]{2}:?){32}$/),code:z.string().trim().length(6)}).parse(data);(globalThis as any).pair(p);return;}
   if(action==='pairCode'&&admin){code=String(100000+randomBytes(4).readUInt32BE()%900000);codeUntil=Date.now()+120000;pairAttempts=0;return;}
   if(action==='forceReminder'&&admin){const device=z.string().uuid().parse(data);const ws=sessions.get(device);if(!ws||ws.readyState!==WebSocket.OPEN)throw Error('Connect the client before triggering a reminder');if(!statuses.get(device)?.forceControls)throw Error('Update this client to 0.1.7 or newer before triggering a force reminder');const c={type:'force_reminder',id:randomUUID(),device,expires:Date.now()+15000,outcome:'pending'};commands.set(c.id,c);send(ws,c);setTimeout(()=>{if(c.outcome==='pending')c.outcome='expired';},15000);return;}
-  if(action==='unlock'&&admin){const id=z.string().uuid().parse(data);const st=statuses.get(id);if(!st?.reminder||!sessions.has(id))throw Error('No connected pending reminder');const c={type:'unlock',id:randomUUID(),device:id,reminder:st.reminder,expires:Date.now()+15000,outcome:'pending'};commands.set(c.id,c);send(sessions.get(id)!,c);setTimeout(()=>{if(c.outcome==='pending')c.outcome='expired';},15000);return;}
-  if(action==='revoke'&&admin){const id=z.string().uuid().parse(data);delete db.devices[id];sessions.get(id)?.close();event('Device revoked');return;}
+  if(action==='unlock'&&admin){
+   if(isOverlay){
+    const {device,reminder}=z.object({device:z.string().uuid(),reminder:z.string().uuid()}).parse(data);
+    if(!mirroredReminders().some(item=>item.device===device&&item.reminder===reminder))throw Error('This reminder is no longer active');
+    unlockClient(device,reminder);
+   }else{
+    const device=z.string().uuid().parse(data);
+    unlockClient(device,statuses.get(device)?.reminder);
+   }
+   return;
+  }
+  if(action==='revoke'&&admin){const id=z.string().uuid().parse(data);delete db.devices[id];sessions.get(id)?.close();syncAdminOverlay();event('Device revoked');return;}
   if(action==='settings'){if(admin){const id=z.string().uuid().parse(data.device);if(!sessions.has(id))throw Error('Client offline');send(sessions.get(id)!,{type:'settings',settings:Settings.parse(data.settings)});}else{if(db.pair)throw Error('Paired schedules are controlled by the admin');const next=Settings.parse(data);if(next.minutes!==model.settings.minutes&&!model.state.reminder)model.state={...model.state,due:Date.now()+next.minutes*60000};model.settings=next;if(model.settings.game)occupied=screen.getAllDisplays().map(d=>d.id);render();}return;}
   if(action==='copyDiagnostics'){clipboard.writeText(JSON.stringify({app:'Sip Happens',version:app.getVersion(),role,platform:process.platform,osRelease:(await import('node:os')).release(),demo:!!remoteDemo.session,connected:adminAvailable(),diagnostics:diagnostics.snapshot()},null,2));return;}
   if(action==='retryConnection'&&!admin){(globalThis as any).pair();return;}
@@ -152,7 +269,6 @@ async function start(role: Role){
  });
  let elapsed=performance.now(),wall=Date.now(),grace=0;powerMonitor.on('resume',()=>{elapsed=performance.now();wall=Date.now();grace=Date.now()+15000;});
  setInterval(()=>{if(!admin&&(presentedOnline!==adminAvailable()||presentedSnoozed!==(!!model.state.reminder&&Date.now()<(model.state.snoozeUntil||0))))render();if(remoteDemo.tick(Date.now())){demo=undefined;render();}if(!admin&&(db.password||remoteDemo.session)){const now=performance.now();wall+=now-elapsed;elapsed=now;if(Date.now()>Math.max(grace,demo?.graceUntil||0)){const before=model.state.reminder;model.tick(wall,new Date().getHours(),adminAvailable());if(before!==model.state.reminder)render();}tray.setToolTip(!adminAvailable()?'Sip Happens: reminders paused while admin is offline':Date.now()<(model.state.snoozeUntil||0)?'Sip Happens: reminder snoozed for up to 5 minutes':model.state.reminder?'Sip Happens: reminder pending':`Sip Happens: next ${new Date(model.state.due).toLocaleTimeString()}`);}report();},1000);
- let detecting=false,candidate='',stable=0;
- if(!admin)setInterval(()=>{if(remoteDemo.simulated||detecting||!model.settings.game)return;detecting=true;execFile('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',(app.isPackaged?join(process.resourcesPath,'detect.ps1'):join(__dirname,'detect.ps1')),String(process.pid)],{timeout:8000,windowsHide:true},(err,out)=>{detecting=false;if(remoteDemo.simulated)return;if(err){detectError='Full-screen detection unavailable; reminders deferred in Game Mode';occupied=screen.getAllDisplays().map(d=>d.id);render();return;}try{const rects=JSON.parse(out.trim()||'[]');const ids=screen.getAllDisplays().filter(d=>rects.some((r:any)=>{const b=screen.screenToDipRect(null,r);return Math.abs(b.x-d.bounds.x)<4&&Math.abs(b.y-d.bounds.y)<4&&Math.abs(b.width-d.bounds.width)<4&&Math.abs(b.height-d.bounds.height)<4;})).map(d=>d.id);const key=ids.join();if(key!==candidate){candidate=key;stable=Date.now();}else if(Date.now()-stable>1500&&occupied.join()!==key){occupied=ids;render();}detectError='';}catch{detectError='Invalid detector result';}});},2000);
- const displaysChanged=()=>{if(model.settings.game){occupied=screen.getAllDisplays().map(d=>d.id);candidate='';stable=Date.now();}render();};screen.on('display-added',displaysChanged);screen.on('display-removed',displaysChanged);screen.on('display-metrics-changed',displaysChanged);if(model.settings.game)occupied=screen.getAllDisplays().map(d=>d.id);render();
+ setInterval(()=>{if((admin&&!adminOverlayEnabled())||remoteDemo.simulated||detecting||!model.settings.game)return;detecting=true;execFile('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',(app.isPackaged?join(process.resourcesPath,'detect.ps1'):join(__dirname,'detect.ps1')),String(process.pid)],{timeout:8000,windowsHide:true},(err,out)=>{detecting=false;if((admin&&!adminOverlayEnabled())||remoteDemo.simulated)return;if(err){detectError='Full-screen detection unavailable; reminders deferred in Game Mode';occupied=screen.getAllDisplays().map(d=>d.id);updatePresentation();return;}try{const rects=JSON.parse(out.trim()||'[]');const ids=screen.getAllDisplays().filter(d=>rects.some((r:any)=>{const b=screen.screenToDipRect(null,r);return Math.abs(b.x-d.bounds.x)<4&&Math.abs(b.y-d.bounds.y)<4&&Math.abs(b.width-d.bounds.width)<4&&Math.abs(b.height-d.bounds.height)<4;})).map(d=>d.id);const key=ids.join();if(key!==candidate){candidate=key;stable=Date.now();}else if(Date.now()-stable>1500&&occupied.join()!==key){occupied=ids;updatePresentation();}detectError='';}catch{detectError='Invalid detector result';}});},2000);
+ const displaysChanged=()=>{if(model.settings.game)resetDetection();updatePresentation();};screen.on('display-added',displaysChanged);screen.on('display-removed',displaysChanged);screen.on('display-metrics-changed',displaysChanged);if(model.settings.game)resetDetection();render();
 }

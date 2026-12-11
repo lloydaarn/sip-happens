@@ -67,6 +67,10 @@ Update both apps, pair the normal client, then open its device card in the admin
 - Command outcomes show pending, acknowledged, rejected, expired or disconnected. Only acknowledgment confirms the client applied a demo event.
 - Display simulation uses actual monitors: one occupied monitor means no spare display. Disconnect simulation is omitted because the admin needs its connection to control and end the demo.
 
+## Show client reminders on the admin PC
+
+Starting with version 0.1.10, enable **Show client reminders on this PC** in the admin dashboard. The option is off by default. The admin overlay follows connected clients while their reminders are showing. A client that snoozes, disconnects, or has to wait for a spare display drops out of the admin overlay. Game Mode also applies to the admin's own displays. Click the client's unlock button on the admin overlay to clear that reminder from both PCs.
+
 ## Automatic updates and startup (0.1.1+)
 
 Install 0.1.1 manually once on each PC: 0.1.0 has no updater. Installed apps check GitHub Releases after ten seconds and every hour, download newer stable releases, and install on an explicit tray Exit. Closing the main window hides it; it does not quit or install an update. A downloaded update also offers Restart and install; pending client reminders must be dismissed first. Updates never force a restart while the app is running.

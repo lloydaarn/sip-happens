@@ -45,6 +45,8 @@ if existing:
     for asset in existing['assets']:
         request(base + '/releases/assets/' + str(asset['id']), 'DELETE')
 notes = (
+    'Admins can enable Show client reminders on this PC to get the overlay alongside connected '
+    'clients and unlock their reminders from the admin overlay.\n\n'
     'Use the same Windows installer on each PC. On first launch, choose Admin to manage reminders '
     'or Client to receive them.\n\n'
     'If you are upgrading from the separate installers, turn off launch at sign-in in the old app, '

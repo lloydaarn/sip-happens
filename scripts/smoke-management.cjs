@@ -13,10 +13,24 @@ async function launch(role){
  const fs=require('node:fs'),path=require('node:path');const root=${JSON.stringify(root)},role=${JSON.stringify(role)};
  app.setPath('appData',root);
  process.argv.push('--role='+role);
+ // Both test apps share a desktop. Simulate no other fullscreen windows.
+ const childProcess=require('node:child_process'),execFile=childProcess.execFile;
+ childProcess.execFile=(file,args,options,callback)=>{
+  if(file==='powershell.exe'&&args.some(arg=>String(arg).endsWith('detect.ps1')))return setImmediate(()=>callback(null,'[]'));
+  return execFile(file,args,options,callback);
+ };
  require(${JSON.stringify(path.resolve('dist/main.cjs'))});
  let busy=false;setInterval(async()=>{if(busy)return;const name=fs.readdirSync(root).find(n=>n.startsWith(role+'-')&&n.endsWith('.request.json'));if(!name)return;const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('overlay=false'));if(!w||w.webContents.isLoadingMainFrame())return;busy=true;
  const input=path.join(root,name),output=input.replace('.request.json','.response.json');const request=JSON.parse(fs.readFileSync(input,'utf8'));fs.unlinkSync(input);
- try{let value;if(request.action==='__exit'){value=true;setTimeout(()=>app.exit(),100);}else if(request.action==='__ui')value=await w.webContents.executeJavaScript('JSON.stringify({countdowns:[...document.querySelectorAll("output.countdown")].map(e=>e.textContent),preferred:!!document.querySelector("select[name=spare]"),passwords:document.querySelectorAll("input[type=password]").length,snooze:[...document.querySelectorAll("button")].some(e=>e.textContent==="Snooze 5 minutes")})');else if(request.action==='__windows')value=BrowserWindow.getAllWindows().map(w=>({visible:w.isVisible(),fullscreen:w.isFullScreen()}));else value=await w.webContents.executeJavaScript('window.sip.call('+JSON.stringify(request.action)+','+JSON.stringify(request.data??null)+')');fs.writeFileSync(output,JSON.stringify({ok:true,value}));}catch{fs.writeFileSync(output,JSON.stringify({ok:false,error:'Test IPC failed for '+request.action}));}finally{busy=false;}},100);
+ try{let value;
+ if(request.action==='__exit'){value=true;setTimeout(()=>app.exit(),100);}
+ else if(request.action==='__ui')value=await w.webContents.executeJavaScript('JSON.stringify({countdowns:[...document.querySelectorAll("output.countdown")].map(e=>e.textContent),preferred:!!document.querySelector("select[name=spare]"),passwords:document.querySelectorAll("input[type=password]").length,snooze:[...document.querySelectorAll("button")].some(e=>e.textContent==="Snooze 5 minutes")})');
+ else if(request.action==='__windows')value=BrowserWindow.getAllWindows().map(w=>({visible:w.isVisible(),fullscreen:w.isFullScreen()}));
+ else if(request.action==='__clickOverlayUnlock'){
+  const overlay=BrowserWindow.getAllWindows().find(w=>w.isVisible()&&w.webContents.getURL().includes('overlay=true'));
+  value=overlay&&await overlay.webContents.executeJavaScript('(()=>{const button=document.querySelector(".unlock-card button");if(!button)return false;button.click();return true;})()');
+ }else value=await w.webContents.executeJavaScript('window.sip.call('+JSON.stringify(request.action)+','+JSON.stringify(request.data??null)+')');
+ fs.writeFileSync(output,JSON.stringify({ok:true,value}));}catch{fs.writeFileSync(output,JSON.stringify({ok:false,error:'Test IPC failed for '+request.action}));}finally{busy=false;}},100);
  `);
  // Resolve the Electron package to its executable in the controller, then use
  // the runtime's built-in electron module from the wrapper.
@@ -43,11 +57,32 @@ async function launch(role){
  await manage({action:'password_reset',newPassword:'reset-test-password'});
  await request('client','password','reset-test-password');const history=await request('admin','state');assert.ok(!JSON.stringify(history).includes('reset-test-password'));
  console.log('Password change and paired-admin reset: verified; secret absent from admin state.');
+ const visible=async role=>(await request(role,'__windows')).some(w=>w.visible);
  await request('admin','forceReminder',device.id);const reminder=await until(async()=>{const s=await request('client','state');return s.reminder;},'pending reminder');
+ await until(()=>visible('client'),'visible client overlay');
+ assert.equal(await visible('admin'),false);
+ await request('admin','showClientReminders',true);
+ await until(()=>visible('admin'),'visible admin overlay');
+ const adminSettings=JSON.parse(readFileSync(path.join(root,'sip-happens-admin','state.json'),'utf8'));
+ assert.equal(adminSettings.showClientReminders,true);
  await manage({action:'snooze',reminder,seconds:300});const snoozed=await request('client','state');assert.equal(snoozed.reminder,reminder);assert.equal(snoozed.phase,'snoozed');assert.ok(snoozed.snoozeRemainingMs>290000&&snoozed.snoozeRemainingMs<=300000);
- const windows=await request('client','__windows');assert.ok(windows.every(w=>!w.visible));
- console.log('Five-minute snooze: acknowledged, same reminder retained, overlay windows closed.');
- await request('admin','__exit');await until(async()=>!(await request('client','state')).connected,'offline suspension');const offline=await request('client','state');assert.equal(offline.reminder,reminder);assert.equal(offline.suspended,true);
+ await until(async()=>!(await visible('client'))&&!(await visible('admin')),'snooze closes both overlays');
+ await request('admin','forceReminder',device.id);
+ await until(()=>visible('client'),'client overlay restored after force');
+ await until(()=>request('admin','__clickOverlayUnlock'),'admin overlay unlock button');
+ await until(async()=>!(await request('client','state')).reminder&&!(await visible('admin'))&&!(await visible('client')),'admin overlay unlock closes both overlays');
+ console.log('Optional admin overlay: opens with the client, follows snooze, and unlocks the client from the overlay.');
+ await request('admin','demoClient',{device:device.id,event:'reminder'});
+ await until(()=>visible('admin'),'mirrored demo');
+ await request('admin','demoClient',{device:device.id,event:'no-spare'});
+ await until(async()=>!(await visible('admin'))&&!(await visible('client')),'client fullscreen deferral closes both overlays');
+ await request('admin','demoClient',{device:device.id,event:'stop'});
+ await until(async()=>!(await request('client','state')).demo,'demo ended');
+ console.log('Client Game Mode deferral hides the admin overlay too.');
+ await request('admin','forceReminder',device.id);
+ const nextReminder=await until(async()=>{const s=await request('client','state');return s.reminder;},'next pending reminder');
+ await manage({action:'snooze',reminder:nextReminder,seconds:300});
+ await request('admin','__exit');await until(async()=>!(await request('client','state')).connected,'offline suspension');const offline=await request('client','state');assert.equal(offline.reminder,nextReminder);assert.equal(offline.suspended,true);
  console.log('Admin offline: pending snoozed reminder remains suspended.');
  await request('client','__exit');
 })().then(()=>{console.log('Integration checks passed.');}).catch(e=>{console.error(e.message);process.exitCode=1;}).finally(async()=>{

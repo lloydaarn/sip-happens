@@ -8,6 +8,7 @@ Run on two Windows PCs before distribution; record OS, display topology/scaling,
 - Verify wrong password rejection and throttling; correct password closes every overlay.
 - Pair with copied fingerprint; reject mismatched fingerprint, wrong/expired code, and revoked credentials.
 - Unlock remotely; verify success appears only after client acknowledgment. Disconnect during delivery and verify disconnected/expired outcome.
+- Enable **Show client reminders on this PC** in the admin dashboard. Verify the admin overlay follows scheduled and forced client reminders, closes on client snooze or disconnect, and allows the admin to unlock the same reminder on both PCs. With two clients, verify unlocking one leaves the other active. Confirm a fullscreen app on the admin PC keeps its display.
 - Disconnect admin; complete a password unlock, reconnect, and verify stale commands cannot dismiss a newer reminder.
 - Try simultaneous password and remote dismissal; verify only one next deadline.
 - Restart while pending; verify reminder restored. Sleep past deadline; verify 15-second resume grace and only one reminder.
