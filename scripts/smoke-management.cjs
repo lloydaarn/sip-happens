@@ -12,7 +12,8 @@ async function launch(role){
  const {app,BrowserWindow}=require(${JSON.stringify(path.resolve('node_modules/electron'))});
  const fs=require('node:fs'),path=require('node:path');const root=${JSON.stringify(root)},role=${JSON.stringify(role)};
  app.setPath('appData',root);
- require(${JSON.stringify(path.resolve('dist',role+'.cjs'))});
+ process.argv.push('--role='+role);
+ require(${JSON.stringify(path.resolve('dist/main.cjs'))});
  let busy=false;setInterval(async()=>{if(busy)return;const name=fs.readdirSync(root).find(n=>n.startsWith(role+'-')&&n.endsWith('.request.json'));if(!name)return;const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().includes('overlay=false'));if(!w||w.webContents.isLoadingMainFrame())return;busy=true;
  const input=path.join(root,name),output=input.replace('.request.json','.response.json');const request=JSON.parse(fs.readFileSync(input,'utf8'));fs.unlinkSync(input);
  try{let value;if(request.action==='__exit'){value=true;setTimeout(()=>app.exit(),100);}else if(request.action==='__ui')value=await w.webContents.executeJavaScript('JSON.stringify({countdowns:[...document.querySelectorAll("output.countdown")].map(e=>e.textContent),preferred:!!document.querySelector("select[name=spare]"),passwords:document.querySelectorAll("input[type=password]").length,snooze:[...document.querySelectorAll("button")].some(e=>e.textContent==="Snooze 5 minutes")})');else if(request.action==='__windows')value=BrowserWindow.getAllWindows().map(w=>({visible:w.isVisible(),fullscreen:w.isFullScreen()}));else value=await w.webContents.executeJavaScript('window.sip.call('+JSON.stringify(request.action)+','+JSON.stringify(request.data??null)+')');fs.writeFileSync(output,JSON.stringify({ok:true,value}));}catch{fs.writeFileSync(output,JSON.stringify({ok:false,error:'Test IPC failed for '+request.action}));}finally{busy=false;}},100);

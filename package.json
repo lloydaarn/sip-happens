@@ -1,18 +1,17 @@
 {
   "name": "sip-happens",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "private": true,
   "description": "LAN-administered hydration reminders",
   "author": "Sip Happens",
-  "main": "dist/client.cjs",
+  "main": "dist/main.cjs",
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
-    "client": "npm run build && electron dist/client.cjs",
-    "admin": "npm run build && electron dist/admin.cjs",
-    "package:client": "npm run build && electron-builder --config packaging/client.json",
-    "package:admin": "npm run build && electron-builder --config packaging/admin.json",
+    "client": "npm run build && electron . --role=client",
+    "admin": "npm run build && electron . --role=admin",
+    "package": "npm run build && electron-builder --win --config packaging/windows.json --publish never",
     "demo": "npm run admin"
   },
   "dependencies": {

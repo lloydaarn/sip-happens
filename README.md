@@ -16,12 +16,11 @@ The same reminder screen with a cat meme:
 
 ## Download for Windows
 
-Download the installers from [GitHub Releases](https://github.com/lloydaarn/sip-happens/releases/tag/v0.1.8):
+Starting with version 0.1.9, use `Sip-Happens-Setup-<version>.exe` from [GitHub Releases](https://github.com/lloydaarn/sip-happens/releases) on both PCs. On first launch, choose **Admin** on the PC that manages reminders or **Client** on each PC that should receive them. Sip Happens remembers the choice and opens the dashboard to finish setup.
 
-- [Client installer](https://github.com/lloydaarn/sip-happens/releases/download/v0.1.8/Sip-Happens-Client-Setup-0.1.8.exe): install on the reminder PC.
-- [Admin installer](https://github.com/lloydaarn/sip-happens/releases/download/v0.1.8/Sip-Happens-Admin-Setup-0.1.8.exe): install on the controlling PC.
+To upgrade from 0.1.8 or earlier, turn off launch at sign-in in the old app, then exit and uninstall it. Run the shared installer manually under the same Windows account and choose your previous role to reuse your settings and pairing. Enable launch at sign-in again in the new app if desired. On the admin PC, allow the new executable through Windows Firewall on private networks.
 
-No Node.js or source checkout is needed. Both PCs should be on the same LAN. These are unsigned preview installers; hardware acceptance testing is still pending. SHA256SUMS.txt is included with the release for verifying downloads. If the repository is private, sign in to GitHub on the second PC with an account that has access.
+No Node.js or source checkout is needed. Both PCs should be on the same LAN. The installer is unsigned. Releases include `SHA256SUMS.txt` for verifying downloads.
 
 ## Run from source
 
@@ -40,14 +39,13 @@ Game Mode defers on a single occupied monitor and uses a spare monitor when avai
 - `npm.cmd run typecheck`
 - `npm.cmd test`
 - `npm.cmd run build`
-- `npm.cmd run package:client`
-- `npm.cmd run package:admin`
+- `npm.cmd run package`
 
-Installers are written to `release/client` and `release/admin`. They are unsigned and currently use the default Electron icon. Windows may show an unknown-publisher prompt.
+The Windows installer is written to `release/Sip-Happens-Setup-<version>.exe`. Windows may show an unknown-publisher prompt.
 
 ## Storage and recovery
 
-Settings and state are atomically replaced in `%APPDATA%/sip-happens-client/state.json` and the corresponding admin directory. Credentials and the TLS private key use Electron safeStorage (Windows DPAPI). Passwords use salted asynchronous scrypt. Pairing codes last two minutes, allow at most ten attempts globally, and are consumed on success. Pairing is explicitly certificate-pinned before credentials are transmitted.
+The role for your Windows account is saved in `%APPDATA%/sip-happens/role`. Settings and state are atomically replaced in `%APPDATA%/sip-happens-client/state.json` or `%APPDATA%/sip-happens-admin/state.json`. Credentials and the TLS private key use Electron safeStorage (Windows DPAPI). Passwords use salted asynchronous scrypt. Pairing codes last two minutes, allow at most ten attempts globally, and are consumed on success. Pairing is explicitly certificate-pinned before credentials are transmitted.
 
 There is no universal recovery password. For this initial build, recovery requires the Windows account owner to exit the process and rename its state file, then set up and pair again. This discards its reminder state. Revoking a client invalidates its existing credential; re-pair explicitly to restore access. This account-owner recovery policy is appropriate to an application-level interruption, not tamper-proof enforcement.
 
@@ -75,7 +73,7 @@ Install 0.1.1 manually once on each PC: 0.1.0 has no updater. Installed apps che
 
 Enable **Launch minimized to tray at Windows sign-in** in each installed app. Startup uses `--startup` to keep the dashboard hidden; reminder overlays still appear when due. Open the dashboard from the tray or launch the shortcut again. Demo mode does not register sign-in or download updates.
 
-The public GitHub repository supplies separate `client.yml` and `admin.yml` update channels, preventing either app from downloading the other installer. No GitHub token is included in the apps. For each future version: bump package.json/package-lock.json, test, build both installers, then publish a stable GitHub Release containing both EXEs, both blockmaps and both role YAML files. Keep the release draft until every file is uploaded. Source edits alone do not update installed apps.
+Both roles use the same GitHub update channel starting with 0.1.9. For a release, bump `package.json` and `package-lock.json`, test, and build the installer. The release contains the EXE, its blockmap and `latest.yml`. `scripts/publish-release.py` uploads those files and the checksums to a draft before publishing.
 
 If startup fails to decrypt credentials, the app now reports the error and exits. Preserve the state file before recovery; do not delete paired-device state casually. Windows-protected credentials may not transfer between test/installed builds or Windows accounts.
 
@@ -103,7 +101,7 @@ Version 0.1.6 slideshow order: chart, meme-2, headache, meme-3, fatigue, meme-1.
 Version 0.1.6 also makes Restart and install and admin-forced updates silent: NSIS runs without the setup wizard and reopens the app after installation. Normal install-on-exit already uses the updater's silent path. The update into 0.1.6 may still show the wizard when initiated by an older app; silent restarts take effect once 0.1.6 is installed. Windows elevation prompts can still appear for installations requiring administrator access.
 
 
-All launches now start hidden in the tray, including manual launches, sign-in and post-update restarts. Only clicking the tray icon (or its Open Sip Happens menu item) opens the dashboard. Launching the shortcut again keeps it hidden. Reminder overlays still display when due. The tray icon is a visible blue water droplet; Windows may place it in the hidden-icons menu.
+After role setup, Sip Happens starts hidden in the tray on manual launches, sign-in and post-update restarts. Click the tray icon or its **Open Sip Happens** menu item to open the dashboard. Reminder overlays still display when due. The tray icon is a blue water droplet. Windows may place it in the hidden-icons menu.
 
 
 The interface now uses a water-blue palette and native Segoe UI typography across both apps and the reminder overlay, with a simpler reminder heading.

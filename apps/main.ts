@@ -1,5 +1,5 @@
 import {app,BrowserWindow,ipcMain,screen,powerMonitor,Tray,Menu,nativeImage,safeStorage,dialog,clipboard} from 'electron';
-import {readFileSync,writeFileSync,renameSync,existsSync} from 'node:fs';
+import {readFileSync,writeFileSync,renameSync,existsSync,mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID,randomBytes,X509Certificate} from 'node:crypto';
 import {createServer} from 'node:https';
@@ -20,11 +20,59 @@ import {PasswordManager} from '../packages/passwords';
 import {ManagementCommand,applyManagement,commandSummary,ClientDetails} from '../packages/management';
 import {reminderTiming} from '../packages/timing';
 import {setupUpdates} from './updates';
-declare const APP_ROLE:string;
-const admin=APP_ROLE==='admin';
-app.setName(`Sip Happens ${APP_ROLE}`);app.setPath('userData',join(app.getPath('appData'),`sip-happens-${APP_ROLE}`));
-if(!app.requestSingleInstanceLock())app.quit();else app.whenReady().then(start).catch(()=>{dialog.showErrorBox('Sip Happens could not start','Unable to load saved settings or Windows-protected credentials. Your data has been preserved. See README troubleshooting for recovery.');app.exit(1);});
-async function start(){
+const roles = ['admin', 'client'] as const;
+type Role = typeof roles[number];
+
+async function launch() {
+ const appData = app.getPath('appData');
+ const setupDir = join(appData, 'sip-happens');
+ const roleFile = join(setupDir, 'role');
+ let role = roles.find(candidate => !app.isPackaged && process.argv.includes(`--role=${candidate}`));
+ if (!role && existsSync(roleFile)) {
+  const saved = readFileSync(roleFile, 'utf8').trim();
+  role = roles.find(candidate => candidate === saved);
+ }
+
+ if (app.isPackaged && process.platform === 'win32') app.setAppUserModelId('local.siphappens');
+ if (role) app.setName(`Sip Happens ${role}`);
+ app.setPath('userData', role ? join(appData, `sip-happens-${role}`) : setupDir);
+ if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  return;
+ }
+ await app.whenReady();
+ if (role) {
+  await start(role);
+  return;
+ }
+
+ const {response} = await dialog.showMessageBox({
+  title: 'Sip Happens setup',
+  message: 'Choose a role for this PC',
+  detail: 'Admin manages reminders and pairs client PCs.\nClient shows reminders and connects to an admin PC.',
+  buttons: ['Admin', 'Client', 'Cancel'],
+  defaultId: 2,
+  cancelId: 2,
+  noLink: true,
+ });
+ const selected = roles[response];
+ if (selected) {
+  mkdirSync(setupDir, {recursive: true});
+  writeFileSync(`${roleFile}.tmp`, `${selected}\n`);
+  renameSync(`${roleFile}.tmp`, roleFile);
+  // Electron initializes credential storage from the profile before the app is ready.
+  app.relaunch({args: [...process.argv.slice(1), '--finish-setup']});
+ }
+ app.quit();
+}
+
+launch().catch(() => {
+ dialog.showErrorBox('Sip Happens could not start', 'Unable to save setup or load settings and Windows-protected credentials. See README troubleshooting for recovery.');
+ app.exit(1);
+});
+
+async function start(role: Role){
+ const admin=role==='admin';
  const file=join(app.getPath('userData'),'state.json');
  let db:any=existsSync(file)?JSON.parse(readFileSync(file,'utf8')):{id:randomUUID(),settings:defaults,state:{due:Date.now()+7200000},devices:{},events:[]};
  const save=()=>{writeFileSync(file+'.tmp',JSON.stringify(db));renameSync(file+'.tmp',file);};
@@ -49,7 +97,7 @@ async function start(){
  if(app.isPackaged&&app.getLoginItemSettings().openAtLogin)app.setLoginItemSettings({...loginOptions,openAtLogin:true});
  const displayDetails=()=>screen.getAllDisplays().map((d,i)=>({id:d.id,label:d.label||'Display '+(i+1),width:d.bounds.width,height:d.bounds.height,primary:d.id===screen.getPrimaryDisplay().id}));
  const clientDetails=()=>({...reminderTiming(model,adminAvailable(),deferred,Date.now()),settings:model.settings,displays:displayDetails(),managementControls:true});
- const state=()=>({...clientDetails(),paired:!!db.pair,diagnostics:diagnostics.snapshot(),updates:updates.state,startup:app.getLoginItemSettings(loginOptions).openAtLogin,addresses:Object.values(networkInterfaces()).flat().filter(a=>a&&!a.internal&&a.family==='IPv4').map(a=>a!.address),remoteDemo:!!remoteDemo.session,demo:demo?{placement:remoteDemo.simulated?demo.placement:'automatic',offline:demo.offline,graceUntil:demo.graceUntil,lastEvent:demo.lastEvent}:null,role:APP_ROLE,configured:!!db.password,connected:adminAvailable(),device:db.id,suspended:!!model.state.reminder&&!adminAvailable(),reminder:model.state.reminder,due:model.state.due,settings:model.settings,deferred,detectError,displays:displayDetails(),fingerprint,code:Date.now()<codeUntil?code:'',port:db.port||9443,devices:Object.entries(db.devices).map(([id,v]:[string,any])=>({id,name:v.name,connected:sessions.has(id),...statuses.get(id)})),commands:[...commands.values()].slice(-30),events:db.events});
+ const state=()=>({...clientDetails(),paired:!!db.pair,diagnostics:diagnostics.snapshot(),updates:updates.state,startup:app.getLoginItemSettings(loginOptions).openAtLogin,addresses:Object.values(networkInterfaces()).flat().filter(a=>a&&!a.internal&&a.family==='IPv4').map(a=>a!.address),remoteDemo:!!remoteDemo.session,demo:demo?{placement:remoteDemo.simulated?demo.placement:'automatic',offline:demo.offline,graceUntil:demo.graceUntil,lastEvent:demo.lastEvent}:null,role,configured:!!db.password,connected:adminAvailable(),device:db.id,suspended:!!model.state.reminder&&!adminAvailable(),reminder:model.state.reminder,due:model.state.due,settings:model.settings,deferred,detectError,displays:displayDetails(),fingerprint,code:Date.now()<codeUntil?code:'',port:db.port||9443,devices:Object.entries(db.devices).map(([id,v]:[string,any])=>({id,name:v.name,connected:sessions.has(id),...statuses.get(id)})),commands:[...commands.values()].slice(-30),events:db.events});
  const makeWindow=(overlay=false,bounds?:Electron.Rectangle)=>{const w=new BrowserWindow({width:960,height:800,...bounds,show:false,frame:!overlay,fullscreen:false,roundedCorners:!overlay,movable:!overlay,minimizable:!overlay,maximizable:!overlay,alwaysOnTop:overlay,skipTaskbar:overlay,resizable:true,webPreferences:{preload:join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}});w.setMenu(null);if(overlay)w.setAlwaysOnTop(true,'screen-saver');w.webContents.setWindowOpenHandler(()=>({action:'deny'}));w.webContents.on('will-navigate',e=>e.preventDefault());w.loadFile(join(__dirname,'index.html'),{query:{overlay:String(overlay)}});w.once('ready-to-show',()=>{if(!overlay)return;if(!adminAvailable()||Date.now()<(model.state.snoozeUntil||0)){render();return;}readyOverlays.add(w.id);presentOverlay(w,screen.getDisplayMatching(bounds!).bounds,!model.settings.game||(remoteDemo.simulated&&demo?demo.occupied(screen.getAllDisplays().map(d=>d.id)):occupied).length===0);});w.on('closed',()=>readyOverlays.delete(w.id));w.on('close',e=>{if(!quitting){e.preventDefault();if(!overlay)w.hide();}});return w;};
  const report=()=>{if(socket?.readyState===WebSocket.OPEN&&connected)socket.send(JSON.stringify({type:'status',...clientDetails(),version:app.getVersion(),updateStatus:updates.state.status,demo:!!demo,demoControls:true,forceControls:true,forced:!!model.state.forced,demoExpires:remoteDemo.expires,demoEvent:demo?.lastEvent,reminder:model.state.reminder,deferred,game:model.settings.game,settings:model.settings}));};
  const render=()=>{const ds=screen.getAllDisplays();presentedOnline=adminAvailable();presentedSnoozed=!!model.state.reminder&&Date.now()<(model.state.snoozeUntil||0);const presentation=reminderPresentation(model.state.reminder,presentedOnline,ds.map(d=>d.id),remoteDemo.simulated&&demo?demo.occupied(ds.map(d=>d.id)):occupied,model.settings.game,model.settings.spare,model.state.snoozeUntil,Date.now());const ids=presentation.ids;deferred=presentation.deferred;for(const [id,w] of overlays)if(!ids.includes(id)){w.destroy();overlays.delete(id);}for(const id of ids){const bounds=ds.find(d=>d.id===id)!.bounds;if(!overlays.has(id))overlays.set(id,makeWindow(true,bounds));else{const w=overlays.get(id)!;if(readyOverlays.has(w.id))presentOverlay(w,bounds,!model.settings.game||(remoteDemo.simulated&&demo?demo.occupied(ds.map(d=>d.id)):occupied).length===0);}}persist();report();};
@@ -70,6 +118,7 @@ async function start(){
   };(globalThis as any).pair=connect;connect();
  }
  main=makeWindow();const showMain=()=>{main.restore();main.show();main.focus();};// Launching a shortcut again keeps the dashboard in the tray.
+ if(process.argv.includes('--finish-setup'))main.once('ready-to-show',showMain);
  app.on('before-quit',()=>{quitting=true;});
  const tray=new Tray(nativeImage.createFromPath(join(__dirname,'assets','tray.png')));tray.setToolTip('Sip Happens');tray.setContextMenu(Menu.buildFromTemplate([{label:'Open Sip Happens',click:showMain},{label:'Exit',click:()=>{if(admin||!model.state.reminder)app.quit();}}]));tray.on('click',showMain);tray.on('double-click',showMain);
  ipcMain.handle('sip',async(e,action,data)=>{if(!BrowserWindow.fromWebContents(e.sender)||e.senderFrame!==e.sender.mainFrame)throw Error('Unauthorized sender');const isOverlay=[...overlays.values()].some(w=>w.webContents===e.sender);if(isOverlay&&!['state','password','snooze',...(remoteDemo.session?['stopDemo']:[])].includes(action))throw Error('Not permitted');
@@ -92,7 +141,7 @@ async function start(){
   if(action==='unlock'&&admin){const id=z.string().uuid().parse(data);const st=statuses.get(id);if(!st?.reminder||!sessions.has(id))throw Error('No connected pending reminder');const c={type:'unlock',id:randomUUID(),device:id,reminder:st.reminder,expires:Date.now()+15000,outcome:'pending'};commands.set(c.id,c);send(sessions.get(id)!,c);setTimeout(()=>{if(c.outcome==='pending')c.outcome='expired';},15000);return;}
   if(action==='revoke'&&admin){const id=z.string().uuid().parse(data);delete db.devices[id];sessions.get(id)?.close();event('Device revoked');return;}
   if(action==='settings'){if(admin){const id=z.string().uuid().parse(data.device);if(!sessions.has(id))throw Error('Client offline');send(sessions.get(id)!,{type:'settings',settings:Settings.parse(data.settings)});}else{if(db.pair)throw Error('Paired schedules are controlled by the admin');const next=Settings.parse(data);if(next.minutes!==model.settings.minutes&&!model.state.reminder)model.state={...model.state,due:Date.now()+next.minutes*60000};model.settings=next;if(model.settings.game)occupied=screen.getAllDisplays().map(d=>d.id);render();}return;}
-  if(action==='copyDiagnostics'){clipboard.writeText(JSON.stringify({app:'Sip Happens',version:app.getVersion(),role:APP_ROLE,platform:process.platform,osRelease:(await import('node:os')).release(),demo:!!remoteDemo.session,connected:adminAvailable(),diagnostics:diagnostics.snapshot()},null,2));return;}
+  if(action==='copyDiagnostics'){clipboard.writeText(JSON.stringify({app:'Sip Happens',version:app.getVersion(),role,platform:process.platform,osRelease:(await import('node:os')).release(),demo:!!remoteDemo.session,connected:adminAvailable(),diagnostics:diagnostics.snapshot()},null,2));return;}
   if(action==='retryConnection'&&!admin){(globalThis as any).pair();return;}
   if(action==='copyFingerprint'&&admin){clipboard.writeText(fingerprint);return;}
   if(action==='forceUpdates'&&admin){for(const [id,device] of Object.entries(db.devices) as [string,any][]){device.updateRequested=true;const ws=sessions.get(id);if(ws?.readyState===WebSocket.OPEN)send(ws,{type:'update_now'});}event('Immediate update requested for admin and paired clients');await updates.force();return;}

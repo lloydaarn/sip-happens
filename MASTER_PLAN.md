@@ -50,7 +50,7 @@ Recommended stack: Electron, TypeScript, and React for the client and admin appl
 - Windows-backed secret storage: device credentials and private keys; salted password hash for local password verification.
 - Shared TypeScript schemas: protocol messages, settings, and state definitions.
 - Unit/integration test runner selected during scaffolding; packaged Windows smoke tests for native behavior.
-- Produce separate Windows client and admin installers. Select the Electron packaging tool during scaffolding.
+- Produce one Windows installer with first-launch role selection for clients and admins.
 
 Keep Node integration disabled in renderers, enable context isolation and sandboxing, expose narrow preload APIs, validate IPC senders and arguments, and load only packaged UI content.
 
@@ -185,7 +185,7 @@ Exit: a game remains usable while the reminder appears on the spare monitor, and
 
 ### Phase 5 — Packaging and acceptance
 
-- Produce client and admin installers.
+- Produce the shared Windows installer and update manifest.
 - Add optional launch at sign-in and document the private-network firewall rule.
 - Finalize password recovery and configuration permissions.
 - Verify installation, upgrade, uninstall, and clean-machine startup.

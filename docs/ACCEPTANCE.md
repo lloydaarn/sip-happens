@@ -2,7 +2,8 @@
 
 Run on two Windows PCs before distribution; record OS, display topology/scaling, application, and result for each case.
 
-- Install both unsigned installers on machines without Node.js; launch, upgrade, uninstall.
+- Run the same installer on two Windows PCs without Node.js. On first launch, choose Admin on one PC and Client on the other. Verify Cancel leaves setup available on the next launch. Confirm the selected role survives restart and upgrade, then verify uninstall.
+- Upgrade each legacy role using the shared installer. Choose the same role and verify the client reconnects with its saved pairing, the admin fingerprint stays the same, and both apps retain their settings.
 - Set a one-minute schedule. Verify every monitor is covered and Escape/Alt+F4 cannot dismiss.
 - Verify wrong password rejection and throttling; correct password closes every overlay.
 - Pair with copied fingerprint; reject mismatched fingerprint, wrong/expired code, and revoked credentials.

@@ -1,4 +1,4 @@
-"""Publish already-built installers and update manifests using saved Git credentials."""
+"""Publish the Windows installer and updater files using saved Git credentials."""
 import hashlib
 import json
 import os
@@ -10,11 +10,9 @@ import urllib.parse
 import urllib.request
 
 version = json.loads(Path('package.json').read_text())['version']
-files = []
-for role, title in [('client', 'Client'), ('admin', 'Admin')]:
-    directory = Path('release') / role
-    installer = directory / f'Sip Happens {title} Setup {version}.exe'
-    files += [installer, Path(str(installer) + '.blockmap'), directory / f'{role}.yml']
+directory = Path('release')
+installer = directory / f'Sip-Happens-Setup-{version}.exe'
+files = [installer, installer.with_suffix('.exe.blockmap'), directory / 'latest.yml']
 for path in files:
     if not path.is_file():
         raise SystemExit(f'Missing release file: {path}')
@@ -46,7 +44,15 @@ if existing and (not existing['draft'] or '--replace-draft' not in sys.argv):
 if existing:
     for asset in existing['assets']:
         request(base + '/releases/assets/' + str(asset['id']), 'DELETE')
-release = request(base + ('/releases/' + str(existing['id']) if existing else '/releases'), 'PATCH' if existing else 'POST', json.dumps({'tag_name': 'v' + version, 'target_commitish': sha, 'name': 'Sip Happens ' + version, 'draft': True, 'prerelease': False, 'body': 'Adds live per-client countdowns, local password changes and paired-admin password resets, preferred spare-monitor selection, and a five-minute snooze available once per reminder. Management changes require client acknowledgment; password values are excluded from command history. All new and pending reminder overlays suspend while the admin is unavailable and resume after reconnecting. Adds WebSocket heartbeat checks for silent network failures. Update both apps to 0.1.8 for these controls. Existing pairing and settings are retained. Validated with 43 tests and isolated running-app TLS/IPC integration checks.\n\nInstall this version manually once if you have 0.1.0. Future stable releases download automatically and install on tray Exit or Restart and install. Enable minimized startup in each app.\n\nInstallers are unsigned. Hardware and two-PC acceptance testing remains pending.'}).encode())
+notes = (
+    'Use the same Windows installer on each PC. On first launch, choose Admin to manage reminders '
+    'or Client to receive them.\n\n'
+    'If you are upgrading from the separate installers, turn off launch at sign-in in the old app, '
+    'uninstall it, and run the shared installer manually. Choose your previous role to reuse '
+    'settings and pairing data. Enable launch at sign-in again in the new app if desired.\n\n'
+    'The installer is unsigned.'
+)
+release = request(base + ('/releases/' + str(existing['id']) if existing else '/releases'), 'PATCH' if existing else 'POST', json.dumps({'tag_name': 'v' + version, 'target_commitish': sha, 'name': 'Sip Happens ' + version, 'draft': True, 'prerelease': False, 'body': notes}).encode())
 print('Created draft release', flush=True)
 checksums = []
 def upload(name, data):
@@ -56,7 +62,7 @@ def upload(name, data):
     print('Uploaded ' + name, flush=True)
 for path in files:
     data = path.read_bytes()
-    name = path.name.replace(' ', '-')
+    name = path.name
     checksums.append(hashlib.sha256(data).hexdigest() + '  ' + name)
     upload(name, data)
 upload('SHA256SUMS.txt', ('\n'.join(checksums) + '\n').encode())

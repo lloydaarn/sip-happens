@@ -1,17 +1,18 @@
 {
-  "appId": "local.siphappens.admin",
-  "productName": "Sip Happens Admin",
+  "appId": "local.siphappens",
+  "productName": "Sip Happens",
+  "artifactName": "Sip-Happens-Setup-${version}.${ext}",
   "directories": {
-    "output": "release/admin"
+    "output": "release"
   },
   "files": [
-    "dist/**/*",
+    "dist/main.cjs",
+    "dist/preload.cjs",
+    "dist/index.html",
+    "dist/ui.js",
+    "dist/assets/**/*",
     "package.json"
   ],
-  "extraMetadata": {
-    "main": "dist/admin.cjs",
-    "name": "sip-happens-admin"
-  },
   "win": {
     "target": "nsis"
   },
@@ -30,9 +31,7 @@
       "provider": "github",
       "owner": "lloydaarn",
       "repo": "sip-happens",
-      "channel": "admin",
       "releaseType": "release"
     }
-  ],
-  "generateUpdatesFilesForAllChannels": false
+  ]
 }
